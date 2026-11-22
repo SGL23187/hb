@@ -102,7 +102,7 @@ cmd_up() {
     fi
 
     # SSH config：对等网格里，这台也可以是"发起方"。没有 config 就没有 ProxyCommand，
-    # 于是 `hb yahboom8 "…"` 会直连超时 —— 看着像"对方没开机"。
+    # 于是 `hb <节点名> "…"`（带数字后缀那种）会直连超时 —— 看着像"对方没开机"。
     say "⑦ SSH 配置（作为发起方时用）"
     if [ -s "$SSH_DIR/config" ]; then
       ok "已有 ~/.ssh/config"
@@ -514,7 +514,7 @@ cmd_run() {
     fi
   fi
 
-  # 节点名 → IP：`hb yahboom8 "uptime"` 能直接用，不必先查 IP 再记别名。
+  # 节点名 → IP：`hb node2 "uptime"` 能直接用，不必先查 IP 再记别名。
   # 注意先定 sshr，再判 IP —— 顺序反了会让节点名这条路悄悄退化成裸 ssh。
   local sshr="$name"
   local -a SO=()      # ssh 选项统一收在这里，必须全部排在 host 之前
@@ -544,7 +544,7 @@ cmd_run() {
     local ssh_user="" pref
     ssh_user="$host_user"
     # IP 目标也要能拿到账号：hosts 表里可能早就有一条指向它的别名
-    # （`hb hosts add yahboom 100.65.80.63 user=jetson` 留下的）。有就抄。
+    # （`hb hosts add <别名> <IP> user=<账号>` 留下的）。有就抄。
     # 2026-11-21 实测 `hb 100.65.80.63` 猜成 box → Permission denied，
     # 看着像密钥没授权，实际只是账号错 —— 又一个"判据指错方向"。
     [ -n "$ssh_user" ] || ssh_user=$(hosts_all 2>/dev/null | awk -v ip="$host" '$2==ip{for(i=3;i<=NF;i++) if ($i ~ /^user=/) { sub(/^user=/,"",$i); print $i; exit }}')

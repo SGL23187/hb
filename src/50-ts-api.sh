@@ -222,7 +222,7 @@ cmd_list() {
   # 本机 IP 直接问 tailscale ip -4，不从 status 文本里猜。
   # 旧写法拿 hostname 去匹配 status 第二列：沙箱上 Self 恰好排第一行还能蒙对，
   # box 上它排第六行，而 status 里叫 desktop-box-4、hostname 是 DESKTOP-SGL，
-  # 匹配不上就回落到「最后一行的 IP」—— 于是把 yahboom8 当成自己，
+  # 匹配不上就回落到「最后一行的 IP」—— 于是一台旁支节点被当成自己，
   # 真正的 box 被列成「对端 offline」，整屏都是假的。
   local node_ip="" tsraw line p_ip p_name p_st p_seen
   node_ip=$("${TS[@]}" ip -4 2>/dev/null | head -1 | tr -d '\r')

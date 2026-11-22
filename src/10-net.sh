@@ -47,7 +47,7 @@ is_windows() {
 #   · 用户态（--tun=userspace-networking）：出站靠 SOCKS5 转发，入站没人监听
 #     → 别人 ssh 不进这台，只能这台 ssh 别人。沙箱这样是对的。
 #   · 系统服务（tun）：一张真的 tailscale0 网卡，双向通
-#     → 这才是"一台能被管理的节点"，Jetson / yahboom 都该是这样。
+#     → 这才是"一台能被管理的节点"，嵌入式开发板 / 单板机都该是这样。
 # 所以判据是「这台机器上有没有 tun + systemd + root」，不是平台名字。
 ts_system_mode() {
   is_windows && return 1

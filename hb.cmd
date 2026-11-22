@@ -1,27 +1,59 @@
 @echo off
-rem hb -- AI-friendly environment CLI (Windows launcher)
+rem hb -- Windows launcher for the bash implementation.
 rem
-rem The real thing is D:\2Environment\hb\hb (a bash script, tracked in git,
-rem with an embedded payload). This file is only a thin shim: it hands the
-rem arguments unchanged to the bash that ships with Git.
+rem hb is bash all the way through (heredocs, base64, tr/grep/sed). Porting it
+rem would mean keeping two copies that drift apart, so this file is only a thin
+rem shim: find a bash, hand the arguments over unchanged.
 rem
-rem Why not PowerShell instead of bash: hb is bash all the way through
-rem (heredocs, base64, tr/grep/sed). Porting it would mean keeping two copies
-rem that drift apart.
-rem
-rem Why an absolute path to bash: PATH in non-interactive sessions is a
-rem snapshot taken at login and may not include D:\2Environment\Git\bin;
-rem Git, when installed, always lives at that fixed location.
-rem
-rem Keep this file ASCII-only. cmd.exe decodes batch bytes with the OEM
-rem codepage (936 here), so UTF-8 text gets split into stray characters and
-rem the rest of such a line is run as a command ("not recognized" noise).
-setlocal
-set "HB_BASH=D:\2Environment\Git\bin\bash.exe"
-if not exist "%HB_BASH%" (
-  >&2 echo [hb] bash not found: %HB_BASH%
-  >&2 echo [hb] install Git at D:\2Environment\Git first
+rem Two rules for this file:
+rem   1. Nothing machine-specific. No absolute paths, no drive letters, no
+rem      assumptions about where a tool was installed. We only assume bash
+rem      exists somewhere reachable, then look for it in a fixed order.
+rem   2. ASCII only. cmd.exe decodes batch bytes with the OEM codepage, so
+rem      UTF-8 text gets split into stray characters and the rest of such a
+rem      line is run as a command ("not recognized" noise).
+setlocal EnableExtensions
+
+set "HB_SELF=%~dp0"
+rem cmd wants backslashes, bash wants forward slashes. Same directory, and
+rem this form also keeps working when the path contains spaces.
+set "HB_SELF=%HB_SELF:\=/%"
+set "HB_SELF=%HB_SELF%hb"
+
+rem Try each candidate, best first, take the first that exists.
+rem One flat block on purpose: delayed expansion, subroutines and FOR-loop
+rem variables all behave differently across cmd versions, and a launcher is
+rem the worst place to find out.
+
+set "HB_FOUND="
+
+rem 1) Explicit override always wins.
+if not defined HB_FOUND if defined HB_BASH if exist "%HB_BASH%" set "HB_FOUND=%HB_BASH%"
+
+rem 2) A Git on PATH. Derive both layouts from its root, because portable
+rem    installs put bash under usr\bin and not under bin.
+set "HB_GIT="
+for %%I in (git.exe) do set "HB_GIT=%%~$PATH:I"
+if not defined HB_FOUND if defined HB_GIT for %%D in ("%HB_GIT%") do if exist "%%~dpD..\bin\bash.exe" set "HB_FOUND=%%~dpD..\bin\bash.exe"
+if not defined HB_FOUND if defined HB_GIT for %%D in ("%HB_GIT%") do if exist "%%~dpD..\usr\bin\bash.exe" set "HB_FOUND=%%~dpD..\usr\bin\bash.exe"
+
+rem 3) Standard installer locations. The per-user one is the default now.
+if not defined HB_FOUND if exist "%ProgramFiles%\Git\bin\bash.exe" set "HB_FOUND=%ProgramFiles%\Git\bin\bash.exe"
+if not defined HB_FOUND if exist "%ProgramFiles(x86)%\Git\bin\bash.exe" set "HB_FOUND=%ProgramFiles(x86)%\Git\bin\bash.exe"
+if not defined HB_FOUND if exist "%LocalAppData%\Programs\Git\bin\bash.exe" set "HB_FOUND=%LocalAppData%\Programs\Git\bin\bash.exe"
+if not defined HB_FOUND if exist "%UserProfile%\scoop\apps\git\current\bin\bash.exe" set "HB_FOUND=%UserProfile%\scoop\apps\git\current\bin\bash.exe"
+if not defined HB_FOUND if exist "%ProgramData%\chocolatey\bin\bash.exe" set "HB_FOUND=%ProgramData%\chocolatey\bin\bash.exe"
+
+rem 4) Last resort: any bash directly on PATH.
+if not defined HB_FOUND for %%I in (bash.exe) do set "HB_FOUND=%%~$PATH:I"
+
+if not defined HB_FOUND (
+  >&2 echo [hb] bash not found.
+  >&2 echo [hb] hb is a bash script; it needs Git for Windows, which ships one.
+  >&2 echo [hb] Install it, or point HB_BASH at an existing bash.exe:
+  >&2 echo [hb]   set HB_BASH=C:\path\to\bash.exe
   exit /b 127
 )
-"%HB_BASH%" --noprofile --norc "D:/2Environment/hb/hb" %*
+
+"%HB_FOUND%" --noprofile --norc "%HB_SELF%" %*
 exit /b %ERRORLEVEL%
