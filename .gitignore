@@ -13,3 +13,6 @@ vendor/
 hb.bak-*
 hb.bak.*
 *.log
+
+# 构建/改 key 时的中间产物（含旧密钥密文）
+dist/*.bak-*

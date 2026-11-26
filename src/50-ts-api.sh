@@ -9,7 +9,14 @@ _ts_api_token() {
   local f k
   for f in "$HB_STATE_DIR/credentials.json" "$HB_HOME/credentials.json"; do
     [ -s "$f" ] || continue
-    k=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("ts_api_key","") or "")' "$f" 2>/dev/null)
+    # MSYS 上不能把 /c/Users/… 直接递给 Windows 版 python —— 它不认这个前缀，
+    # 打开失败被 2>/dev/null 吞掉，于是"文件明明在、token 却读不到"。
+    # 2026-11-26 实测：credentials.json 内容正确，hb route 一直报"没有 API token"。
+    local _pf="$f"
+    if hb_is_msys && command -v cygpath >/dev/null 2>&1; then
+      _pf=$(cygpath -m "$f")
+    fi
+    k=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("ts_api_key","") or "")' "$_pf" 2>/dev/null)
     [ -n "$k" ] && { printf '%s' "$k"; return 0; }
   done
   return 1

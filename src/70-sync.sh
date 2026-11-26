@@ -220,6 +220,14 @@ cmd_sync_keys() {
   # 分发（enroll）和同步（sync-keys）都是"临时借用 hb-hub 这个名字"，
   # 分完就该还回去。不自动摘的话，下一个人想戴帽子会被告知"被占着"，
   # 然后去人工 kill 进程 —— 而那个进程根本不存在了。
+  #
+  # 但**分发过程中不能摘**：_dist_serve 会顺手调本函数同步名单，而它后面
+  # 还要等新设备上线、还要靠这条链接发安装命令。2026-11-23 实测：一摘就是
+  # funnel 关掉、域名失效，链接当场死，屏幕上却只看到"✓ 公网可达 200"。
+  # 收尾归 enroll 的 EXIT trap（_lend_restore）管，这里让路。
+  if [ -n "${_DIST_ACTIVE:-}" ]; then
+    return 0
+  fi
   if _hub_cur_name 2>/dev/null | grep -qx "$_HUB_NAME"; then
     if [ -s "$_HUB_STATE" ]; then
       _HUB_ORIG=$(cat "$_HUB_STATE"); _HUB_SAVED=1

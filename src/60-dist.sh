@@ -51,10 +51,18 @@ _dist_serve() {
   mkdir -p "$(dirname "$_ENROLL_LOCK")" 2>/dev/null
   if [ -s "$_ENROLL_LOCK" ]; then
     local _lp; _lp=$(cat "$_ENROLL_LOCK" 2>/dev/null)
+    # 锁里只存了 pid，而 pid 会被回收：进程被 kill -9 之后，同一个号可能已经
+    # 属于别的程序，`kill -0` 照样成功 —— 于是永远认为"已经有一个在跑"，
+    # 只能手工 rm 锁文件才能再启动。2026-11-26 实测踩过一次（pid 909）。
+    # 判据改成两个条件同时成立：pid 活着 **且** 端口真的在监听。
     if [ -n "$_lp" ] && [ "$_lp" != "$$" ] && kill -0 "$_lp" 2>/dev/null; then
-      die "已经有一个分发服务在跑（pid $_lp）。先 hb lend --off，或等它结束"
+      if timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port" 2>/dev/null; then
+        die "已经有一个分发服务在跑（pid $_lp，端口 $port）。先 hb lend --off，或等它结束"
+      fi
+      warn "锁里的 pid $_lp 还在，但端口 $port 没人监听 —— 判为陈旧锁，清掉继续"
+    else
+      warn "清掉上一轮的锁（pid ${_lp:-?} 已不在）"
     fi
-    warn "清掉上一轮的锁（pid ${_lp:-?} 已不在）"
   fi
   printf '%s' "$$" > "$_ENROLL_LOCK"
 
@@ -661,13 +669,34 @@ for v in (d.get("Peer") or {}).values():
       printf '    irm %s/w | iex\n\n' "$base"
     fi
   fi
+  if [ ! -s "$tmpd/setup.ps1" ]; then
+    printf '  Windows（本机没有 setup.ps1，只能手工两步）\n'
+    printf '    1) 下载 %s/hb 到目标机\n' "$base"
+    printf '    2) 用 Git Bash 跑 ./hb up；或直接装 Tailscale 客户端登录同一账号\n\n'
+  fi
   printf '  Ubuntu / Debian / Jetson（root，一条命令）\n'
   printf '    curl -fsSL %s/l | sudo bash\n\n' "$base"
   printf '  只验通不通（不装任何东西）\n'
   printf '    curl -I %s/hb\n' "$base"
 
+  # 2026-11-26 教训：链接打印出来之后，人（和 agent）还在等"下一步指示"，
+  # 以为 enroll 会自己把消息发出去 —— 白等。分发端的职责到此为止：
+  # 命令给全、链接给死，剩下的动作是"立刻发出去"，不需要任何人再确认。
+  echo
+  say "现在就把上面的命令发给目标机器（不要等我）"
+  printf '    固定链接  %s/\n' "$base"
+  printf '    我这边已经在轮询 netmap，它一上线会自动打印出来，不用回来问\n'
+
   # ④½ 顺手把公钥名单同步一轮。注册时这台就是"当时在线的机器"，
   # 新机器之后 `hb up` 会从这里拿到它缺的那几把 —— 用户说的"让 hb-hub 代劳"。
+  #
+  # _DIST_ACTIVE：告诉 cmd_sync_keys「现在是在分发过程中，帽子要留着」。
+  # 2026-11-23 实测事故：sync-keys 末尾那段「名单分完就摘帽」在这里也触发了 ——
+  # funnel 被关、hostname 还原，而它的输出被 >/dev/null 吞掉，屏幕上只剩下
+  # 上面的「✓ 公网可达 200」。于是刚打印出去的链接一秒后就是死的，
+  # 而进程还老老实实等满 30 分钟（等到的是「没有新设备上线」）。帽子是分发的前提，
+  # 摘不摘由 enroll 的 EXIT trap 决定，不归 sync-keys 管。
+  _DIST_ACTIVE=1
   if net_up 2>/dev/null; then
     cmd_sync_keys >/dev/null 2>&1 && ok "公钥名单已同步（新机器可从本机取）" || true
   fi

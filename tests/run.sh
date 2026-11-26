@@ -130,6 +130,14 @@ _body cmd_lend | grep -q '_dist_serve' && ok 'lend 调原语 _dist_serve' || bad
 _body cmd_enroll | grep -q '_dist_serve' && ok 'enroll --no-hub 才裸调原语' || bad 'enroll 缺 --no-hub 退路'
 grep -q '\-\-no-hub' hb && ok '有 --no-hub 开关' || bad '没有 --no-hub'
 
+section '分发期间不许摘帽（2026-11-23）'
+# 事故：_dist_serve 打印完安装命令后顺手调 cmd_sync_keys 同步名单，而它末尾那段
+# 「名单分完就摘帽」在分发中也触发了 —— funnel 关掉、hostname 还原，而它的输出
+# 被 >/dev/null 吞掉，屏幕上只剩下「✓ 公网可达 200」。链接一秒后就是死的，
+# 进程还等满 30 分钟。判据：分发要打标记，sync-keys 见到标记必须让路。
+grep -q '^  _DIST_ACTIVE=1$' hb && ok '分发中打上 _DIST_ACTIVE 标记' || bad '分发没标记 _DIST_ACTIVE'
+_body cmd_sync_keys | grep -q '_DIST_ACTIVE' && ok 'sync-keys 在分发中让路（不摘帽）' || bad 'sync-keys 会摘掉分发中的帽子'
+
 section '自诊的判据不能自相矛盾（2026-11-16）'
 # 事故：22 端口在听（sshd 明明在跑）却报「SSH 服务没在听」，
 # 把「账号不对」指成「服务没起」，下一步该查什么屏幕上没说。

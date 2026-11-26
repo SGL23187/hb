@@ -150,6 +150,24 @@ python3 check_fn_order.py hb
 
 改行为请改 `src/`，不要直接改 `hb`——`build.sh` 会覆盖，并留一份 `hb.bak-*`。详见 [CONTRACT.md](CONTRACT.md)。
 
+## Windows 分发资产
+
+`hb enroll` 给新机器分发的是「hb 本体 + 安装脚本」两份东西。Windows 那份必须存在本仓库里，
+否则 enroll 会退化成「只分发 hb」（只对 Linux/macOS 够用，Windows 那行命令直接消失）：
+
+```
+dist/setup.ps1              ← enroll 实际分发的文件（$here/dist/setup.ps1）
+assets/win-bootstrap/       ← 它的源码与构建脚本（setup.src.ps1、scripts/build.py 等）
+```
+
+`dist/setup.ps1` 是**压缩+base64 的单文件**，内嵌的 authkey 用 AES-256-CBC 加密，
+口令经 `PBKDF2-SHA1` 派生（参数在 `assets/win-bootstrap/credentials.json`，**不进仓库**）。
+换 key 时改 `credentials.json` 里的 `authkey` 再重新构建，不要手改密文。
+
+入网命令必须带 `--reset` 和 `--advertise-routes`：
+少了 `--reset`，机器上残留的偏好会让 tailscale 报
+`requires mentioning all non-default flags`，换 hostname 重试多少次都没用。
+
 ## License
 
 MIT
