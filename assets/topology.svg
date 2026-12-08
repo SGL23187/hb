@@ -154,28 +154,28 @@
       <rect x="64" y="484" width="222" height="88" rx="11" fill="#12202f" stroke="#3a4f92"/>
       <circle cx="80" cy="502" r="3.5" fill="#6366f1"/>
       <text x="90" y="507" font-size="12.5" font-weight="600" fill="#c9d2f5">本机 · hb-hub</text>
-      <text x="80" y="530" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#8e9fbe">100.64.0.1</text>
+      <text x="80" y="530" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#8e9fbe">100.64.0.*</text>
       <text x="80" y="550" font-size="9.5" fill="#7b8aa0">hb 的所在地，也是分发端</text>
     </g>
     <g>
       <rect x="314" y="484" width="222" height="88" rx="11" fill="#12202f" stroke="#1f5f5a"/>
       <circle cx="330" cy="502" r="3.5" fill="#34d399"/>
       <text x="340" y="507" font-size="12.5" font-weight="600" fill="#c6ece7">box</text>
-      <text x="330" y="530" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#8ea9a4">100.64.0.10 · root</text>
+      <text x="330" y="530" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#8ea9a4">100.64.0.* · root</text>
       <text x="330" y="550" font-size="9.5" fill="#7b8aa0">hb hosts 里的第一个 = 默认</text>
     </g>
     <g>
       <rect x="564" y="484" width="222" height="88" rx="11" fill="#12202f" stroke="#1f5f5a"/>
       <circle cx="580" cy="502" r="3.5" fill="#34d399"/>
       <text x="590" y="507" font-size="12.5" font-weight="600" fill="#c6ece7">win-desk-1</text>
-      <text x="580" y="530" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#8ea9a4">100.64.0.10 · demo</text>
+      <text x="580" y="530" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#8ea9a4">100.64.0.* · demo</text>
       <text x="580" y="550" font-size="9.5" fill="#7b8aa0">Windows：账号是本地用户名</text>
     </g>
     <g>
       <rect x="814" y="484" width="222" height="88" rx="11" fill="#12202f" stroke="#1f5f5a"/>
       <circle cx="830" cy="502" r="3.5" fill="#34d399"/>
       <text x="840" y="507" font-size="12.5" font-weight="600" fill="#c6ece7">jetson-orin</text>
-      <text x="830" y="530" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#8ea9a4">100.64.0.10 · ubuntu</text>
+      <text x="830" y="530" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#8ea9a4">100.64.0.* · ubuntu</text>
       <text x="830" y="550" font-size="9.5" fill="#7b8aa0">官方镜像：sudo 跑是 root</text>
     </g>
 
