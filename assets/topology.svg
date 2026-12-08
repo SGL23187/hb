@@ -1,0 +1,203 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 800" width="1100" height="800" role="img" aria-label="hb 拓扑：hb enroll 把新机器接进 tailnet，之后所有远程执行走加密直连">
+  <title>hb 拓扑</title>
+  <desc>上半部分是 hb enroll 的分发链路：本机临时改名 hb-hub，serve.py 只监听 127.0.0.1:8890，由 Tailscale Funnel 挂到公网 443，新机器用 irm 或 curl 取脚本入网并回报账号。下半部分是同一条 tailnet：本机与 box、win-desk-1、jetson-orin 之间 ssh 直连，依赖 Tailscale 协调面的 netmap 和 DERP 中继兜底。</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#080f1a"/>
+      <stop offset="0.55" stop-color="#0b1421"/>
+      <stop offset="1" stop-color="#0e1a2b"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#111d2e"/>
+      <stop offset="1" stop-color="#0e1826"/>
+    </linearGradient>
+    <radialGradient id="glowInd" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#4f5ee8" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#4f5ee8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowAmb" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#f59e0b" stop-opacity="0.26"/>
+      <stop offset="1" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowTeal" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#14b8a6" stop-opacity="0.26"/>
+      <stop offset="1" stop-color="#14b8a6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowNet" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#34d399" stop-opacity="0.13"/>
+      <stop offset="1" stop-color="#34d399" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#93b4d8" opacity="0.05"/>
+    </pattern>
+    <filter id="soft" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+    <marker id="arInd" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#6366f1"/>
+    </marker>
+    <marker id="arAmb" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#d99424"/>
+    </marker>
+    <marker id="arTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#2dd4bf"/>
+    </marker>
+    <marker id="arSlate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#5f7288"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1100" height="800" rx="18" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1100" height="800" rx="18" fill="url(#dots)"/>
+  <rect x="0.5" y="0.5" width="1099" height="799" rx="17.5" fill="none" stroke="#1c2c42"/>
+
+  <g font-family="'Microsoft YaHei UI','Microsoft YaHei','PingFang SC','Noto Sans SC','Segoe UI',sans-serif">
+
+    <!-- ── 页眉 ────────────────────────────────────────────── -->
+    <rect x="40" y="28" width="30" height="30" rx="9" fill="#16233a" stroke="#33507c"/>
+    <text x="55" y="48" font-family="'Cascadia Mono',Consolas,monospace" font-size="12.5" fill="#a5b4fc" text-anchor="middle">hb</text>
+    <text x="82" y="42" font-size="17.5" font-weight="600" fill="#e9f0fb">一次 enroll，之后都走这条线</text>
+    <text x="82" y="63" font-size="11.5" fill="#8496ae">不替代 ssh，也不替代 Tailscale —— 它把两者的判断收在一处，让每次连接都能自己解释</text>
+    <text x="1060" y="42" text-anchor="end" font-family="'Cascadia Mono',Consolas,monospace" font-size="10" fill="#5f7288">SGL23187/hb</text>
+    <text x="1060" y="63" text-anchor="end" font-size="10.5" fill="#5f7288">一个 bash 脚本 · 零构建 · MIT</text>
+
+    <!-- ── ① 接进来 ────────────────────────────────────────── -->
+    <text x="40" y="117" font-size="12.5" font-weight="600" fill="#cfdbea">① 接进来 · hb enroll</text>
+    <line x1="196" y1="113" x2="1060" y2="113" stroke="#1b2839"/>
+
+    <!-- 光晕 -->
+    <ellipse cx="188" cy="240" rx="185" ry="120" fill="url(#glowInd)"/>
+    <ellipse cx="550" cy="240" rx="185" ry="120" fill="url(#glowAmb)"/>
+    <ellipse cx="912" cy="240" rx="185" ry="120" fill="url(#glowTeal)"/>
+
+    <!-- A1 本机 / 分发端 -->
+    <rect x="40" y="138" width="296" height="196" rx="14" fill="url(#card)" stroke="#2d3f7a" filter="url(#soft)"/>
+    <rect x="40" y="138" width="296" height="3" rx="1.5" fill="#4f5ee8"/>
+    <circle cx="58" cy="163" r="4" fill="#6366f1"/>
+    <text x="70" y="167" font-size="13" font-weight="600" fill="#dbe4f6">本机 · 分发端</text>
+    <rect x="248" y="150" width="70" height="19" rx="9.5" fill="#201d16" stroke="#6b5324"/>
+    <text x="283" y="163.5" text-anchor="middle" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#e3b558">hb-hub</text>
+
+    <text x="58" y="192" font-family="'Cascadia Mono',Consolas,monospace" font-size="10" fill="#9fb0f2">$ hb enroll --name win-desk-1</text>
+    <line x1="58" y1="203" x2="318" y2="203" stroke="#1b2839"/>
+
+    <text x="58" y="223" font-size="12" fill="#b6c4d8">临时改名 hb-hub，退出还原</text>
+    <text x="58" y="245" font-size="12" fill="#b6c4d8">serve.py 只听 127.0.0.1:8890</text>
+    <text x="58" y="267" font-size="12" fill="#b6c4d8">打印两条安装命令，贴过去就行</text>
+    <text x="58" y="289" font-size="12" fill="#b6c4d8">边等边轮询 netmap，默认 15 分钟</text>
+    <text x="58" y="315" font-size="10" fill="#7b8aa0">帽子被占会直说，不静默降级</text>
+
+    <!-- 箭头 A1 → A2 -->
+    <line x1="340" y1="236" x2="396" y2="236" stroke="#6366f1" stroke-width="1.6" marker-end="url(#arInd)"/>
+    <text x="368" y="226" text-anchor="middle" font-size="9" fill="#6f7fb8">Funnel</text>
+    <text x="368" y="252" text-anchor="middle" font-family="'Cascadia Mono',Consolas,monospace" font-size="8.5" fill="#6f7fb8">443</text>
+
+    <!-- A2 公网短链 -->
+    <rect x="400" y="138" width="300" height="196" rx="14" fill="url(#card)" stroke="#6b5324" filter="url(#soft)"/>
+    <rect x="400" y="138" width="300" height="3" rx="1.5" fill="#f59e0b"/>
+    <circle cx="418" cy="163" r="4" fill="#f59e0b"/>
+    <text x="430" y="167" font-size="13" font-weight="600" fill="#f6e2b8">Tailscale Funnel · 443</text>
+    <line x1="418" y1="203" x2="682" y2="203" stroke="#3a3020"/>
+    <text x="418" y="192" font-family="'Cascadia Mono',Consolas,monospace" font-size="10.5" fill="#f3c76a">https://hb-hub.&lt;tailnet&gt;.ts.net</text>
+
+    <text x="418" y="223" font-size="10.5" fill="#a3947a">短链固定：本机改名也不失效</text>
+
+    <text x="418" y="248" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.8" fill="#cdbfa1">/w Windows   /l Linux   /hb 本体</text>
+    <text x="418" y="266" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.8" fill="#cdbfa1">/x/ 额外资产   /u 回报账号</text>
+    <text x="418" y="292" font-size="10.5" fill="#8f8474">不列目录；只回白名单里那几个文件</text>
+    <text x="418" y="315" font-size="10" fill="#7b8aa0">新机器不用出网也能拿到 37 MB 的包</text>
+
+    <!-- 箭头 A2 → A3 -->
+    <line x1="704" y1="236" x2="760" y2="236" stroke="#d99424" stroke-width="1.6" marker-end="url(#arAmb)"/>
+    <text x="732" y="226" text-anchor="middle" font-size="9" fill="#9a8a6b">自己来取</text>
+    <text x="732" y="252" text-anchor="middle" font-family="'Cascadia Mono',Consolas,monospace" font-size="8.5" fill="#9a8a6b">GET</text>
+
+    <!-- A3 新机器 -->
+    <rect x="764" y="138" width="296" height="196" rx="14" fill="url(#card)" stroke="#1f5f5a" filter="url(#soft)"/>
+    <rect x="764" y="138" width="296" height="3" rx="1.5" fill="#14b8a6"/>
+    <circle cx="782" cy="163" r="4" fill="#2dd4bf"/>
+    <text x="794" y="167" font-size="13" font-weight="600" fill="#c6ece7">新机器 · 空系统</text>
+
+    <text x="782" y="192" font-family="'Cascadia Mono',Consolas,monospace" font-size="10" fill="#7fe3d6">irm &lt;短链&gt;/i | iex</text>
+    <text x="782" y="210" font-family="'Cascadia Mono',Consolas,monospace" font-size="10" fill="#7fe3d6">curl -fsSL &lt;短链&gt;/l | sudo bash</text>
+    <line x1="782" y1="223" x2="1042" y2="223" stroke="#17403d"/>
+
+    <text x="782" y="245" font-size="12" fill="#b6c4d8">装 Tailscale；Windows 包内嵌 authkey</text>
+    <text x="782" y="267" font-size="12" fill="#b6c4d8">写 authorized_keys，起 sshd</text>
+    <text x="782" y="289" font-size="12" fill="#b6c4d8">回报登录账号：GET /u?n=demo</text>
+    <text x="782" y="315" font-family="'Cascadia Mono',Consolas,monospace" font-size="10" fill="#6fbfb4">$env:HB_HOSTNAME = 'win-desk-1'</text>
+
+    <!-- 回来这一趟 -->
+    <path d="M 912 334 V 366 Q 912 374 904 374 H 196 Q 188 374 188 366 V 336"
+          fill="none" stroke="#d99424" stroke-width="1.3" stroke-dasharray="5 4" opacity="0.62"
+          marker-end="url(#arAmb)"/>
+    <text x="560" y="366" text-anchor="middle" font-size="10.5" fill="#93a4bd">回来这一趟：GET /u?n=&lt;账号&gt; 记进 serve.py → netmap 里核对 HostName → 拿这个账号试 ssh 登录</text>
+
+    <!-- ── ② 接进来之后 ────────────────────────────────────── -->
+    <text x="40" y="425" font-size="12.5" font-weight="600" fill="#cfdbea">② 接进来之后 · 同一张 tailnet</text>
+    <line x1="248" y1="421" x2="1060" y2="421" stroke="#1b2839"/>
+
+    <ellipse cx="550" cy="555" rx="480" ry="120" fill="url(#glowNet)"/>
+    <rect x="40" y="442" width="1020" height="226" rx="16" fill="#0d1a27" stroke="#1d4a44" filter="url(#soft)"/>
+
+    <text x="64" y="470" font-size="10.5" fill="#6f8f97">tailnet · 100.64.0.0/10 · WireGuard 端到端加密</text>
+    <text x="1036" y="470" text-anchor="end" font-size="10.5" fill="#6f8f97">全互联：任意两台都能直接 ssh</text>
+
+    <!-- 主干（hid behind chips） -->
+    <line x1="74" y1="528" x2="1026" y2="528" stroke="#2f6f63" stroke-width="2"/>
+    <circle cx="74" cy="528" r="2.5" fill="#34d399" opacity="0.7"/>
+    <circle cx="1026" cy="528" r="2.5" fill="#34d399" opacity="0.7"/>
+
+    <!-- 机器卡片 -->
+    <g>
+      <rect x="64" y="484" width="222" height="88" rx="11" fill="#12202f" stroke="#3a4f92"/>
+      <circle cx="80" cy="502" r="3.5" fill="#6366f1"/>
+      <text x="90" y="507" font-size="12.5" font-weight="600" fill="#c9d2f5">本机 · hb-hub</text>
+      <text x="80" y="530" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#8e9fbe">100.64.0.1</text>
+      <text x="80" y="550" font-size="9.5" fill="#7b8aa0">hb 的所在地，也是分发端</text>
+    </g>
+    <g>
+      <rect x="314" y="484" width="222" height="88" rx="11" fill="#12202f" stroke="#1f5f5a"/>
+      <circle cx="330" cy="502" r="3.5" fill="#34d399"/>
+      <text x="340" y="507" font-size="12.5" font-weight="600" fill="#c6ece7">box</text>
+      <text x="330" y="530" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#8ea9a4">100.64.0.10 · root</text>
+      <text x="330" y="550" font-size="9.5" fill="#7b8aa0">hb hosts 里的第一个 = 默认</text>
+    </g>
+    <g>
+      <rect x="564" y="484" width="222" height="88" rx="11" fill="#12202f" stroke="#1f5f5a"/>
+      <circle cx="580" cy="502" r="3.5" fill="#34d399"/>
+      <text x="590" y="507" font-size="12.5" font-weight="600" fill="#c6ece7">win-desk-1</text>
+      <text x="580" y="530" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#8ea9a4">100.64.0.10 · demo</text>
+      <text x="580" y="550" font-size="9.5" fill="#7b8aa0">Windows：账号是本地用户名</text>
+    </g>
+    <g>
+      <rect x="814" y="484" width="222" height="88" rx="11" fill="#12202f" stroke="#1f5f5a"/>
+      <circle cx="830" cy="502" r="3.5" fill="#34d399"/>
+      <text x="840" y="507" font-size="12.5" font-weight="600" fill="#c6ece7">jetson-orin</text>
+      <text x="830" y="530" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#8ea9a4">100.64.0.10 · ubuntu</text>
+      <text x="830" y="550" font-size="9.5" fill="#7b8aa0">官方镜像：sudo 跑是 root</text>
+    </g>
+
+    <!-- 代码条 -->
+    <rect x="64" y="596" width="972" height="52" rx="9" fill="#0a131f" stroke="#17303a"/>
+    <text x="80" y="618" font-family="'Cascadia Mono',Consolas,monospace" font-size="10" fill="#7f93a8">$ hb box "hostname; uptime"      <tspan fill="#4e6070"># 与 ssh 等价，掉线先自修</tspan></text>
+    <text x="80" y="637" font-family="'Cascadia Mono',Consolas,monospace" font-size="10" fill="#7f93a8">$ hb get box /var/log/syslog .  <tspan fill="#4e6070"># 取文件也走这条路</tspan></text>
+
+    <!-- ── 它依赖的两个东西 ────────────────────────────────── -->
+    <!-- ── 它依赖的两个东西 ────────────────────────────────── -->
+    <rect x="40" y="696" width="500" height="74" rx="12" fill="#101a2a" stroke="#3c2f66"/>
+    <circle cx="60" cy="718" r="4" fill="#8b5cf6"/>
+    <text x="72" y="722" font-size="12.5" font-weight="600" fill="#d3c8f5">Tailscale 协调面</text>
+    <text x="528" y="722" text-anchor="end" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#8d7fb5">netmap</text>
+    <text x="60" y="746" font-size="10.5" fill="#8f9cb3">谁在线 · 叫什么名字 · 路由要不要批</text>
+    <text x="60" y="760" font-size="10" fill="#6b7a8f">hb 只读它，不代你登录</text>
+
+    <rect x="560" y="696" width="500" height="74" rx="12" fill="#101a2a" stroke="#33414f"/>
+    <circle cx="580" cy="718" r="4" fill="#64748b"/>
+    <text x="592" y="722" font-size="12.5" font-weight="600" fill="#c9d4e0">DERP 中继</text>
+    <text x="1048" y="722" text-anchor="end" font-family="'Cascadia Mono',Consolas,monospace" font-size="9.5" fill="#6b8095">relay</text>
+    <text x="580" y="746" font-size="10.5" fill="#8f9cb3">打洞失败时兜底转发（TLS 443）</text>
+    <text x="580" y="760" font-size="10" fill="#6b7a8f">常态是直连，不是中继</text>
+  </g>
+</svg>
