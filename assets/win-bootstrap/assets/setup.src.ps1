@@ -14,6 +14,11 @@ $ProgressPreference    = 'SilentlyContinue'
 # ================== 配置区 ==================
 $SshPubKey  = '{{SSH_PUBKEY}}'
 $TsHostname = $env:COMPUTERNAME.ToLower()
+# 节点名由分发端决定（hb enroll --name）：serve 时会在本文件前面加一行
+# $env:HB_HOSTNAME = '<名字>'。有它就用它 —— 新机器在 tailnet 里叫什么，
+# 应该是"加它进来的人"说了算，而不是让它按自己的 COMPUTERNAME 撞名
+# （撞了就变成 xxx-1，分发的链接、文档里的名字全都对不上）。
+if ($env:HB_HOSTNAME) { $TsHostname = $env:HB_HOSTNAME.ToLower() }
 $MSI_URL    = 'https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi'
 
 # 安装包来源是一**串**，不是一条。单一上游 = 单点故障。
@@ -827,6 +832,20 @@ icacls $adminKeys /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F' 2>&
 $u = "$env:USERDOMAIN\$env:USERNAME"
 icacls $userKeys /inheritance:r /grant "${u}:F" /grant 'SYSTEM:F' /grant 'Administrators:F' 2>&1 | Out-Null
 Write-Ok "权限已收紧"
+
+# 把登录账号回报给分发端。为什么要说：Windows 上的账号是**本地用户名**
+# （DESKTOP-DEMO\demo），分发端没有任何办法猜到 —— 它试的是 root/ubuntu 这类
+# Linux 名字。猜错的表现是 "Permission denied"，看着像密钥没授权，实际只是
+# 账号不对；然后人得跑去那台机器 whoami，白跑一趟（2026-12-01 实测）。
+# 地址由 serve 在脚本正文前注入（$env:HB_HUB_URL），失败不影响安装。
+if ($env:HB_HUB_URL) {
+    try {
+        Invoke-RestMethod ("{0}/u?n={1}" -f $env:HB_HUB_URL, [uri]::EscapeDataString($env:USERNAME)) -TimeoutSec 5 | Out-Null
+        Write-Ok "已把账号 $env:USERNAME 回报给分发端"
+    } catch {
+        Write-Dim "  账号回报失败（不影响安装；分发端只会少一个提示）"
+    }
+}
 
 if (-not (Test-Path 'HKLM:\SOFTWARE\OpenSSH')) { New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null }
 # sshd 登录后跑什么 shell **只由这个注册表值决定**，与 PATH 无关（AGENTS §3②）。

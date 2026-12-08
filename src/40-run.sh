@@ -1,7 +1,34 @@
 # ══════ 区 4 命令：运行与体检 ══════
 #
 cmd_up() {
-  local quiet=${1:-}
+  local quiet="" _hn=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      quiet|--quiet|q) quiet=1; shift ;;
+      --hostname|--name)
+        [ $# -ge 2 ] || die "--name 后面要跟名字（例：hb up --hostname win-desk-1）"
+        _hn="$2"; shift 2 ;;
+      --hostname=*|--name=*) _hn="${1#*=}"; shift ;;
+      -h|--help)
+        echo "用法: hb up [--hostname 名字]"
+        echo
+        echo "  一次修到底（幂等）：二进制 → tailscaled → 入网 → netmap → SSH。"
+        echo
+        echo "  --hostname 名字  这台机器在 tailnet 里叫什么（默认用本机主机名）。"
+        echo "                   已入网时走 tailscale set，不会重放别的 flag。"
+        echo "                   新机器一般不用手敲：hb enroll --name 会把这条带进安装命令。"
+        return 0 ;;
+      *) die "hb up 不认识的参数：$1（hb up --help）" ;;
+    esac
+  done
+
+  # 期望的节点名。空 = 保持本机主机名。enroll 分发的 /l 脚本就靠这个把
+  # 「新机器该叫什么」从分发端带过来（之前没有这个入口，只能装完再手工改名）。
+  HB_UP_HOSTNAME=""
+  if [ -n "$_hn" ]; then
+    HB_UP_HOSTNAME=$(hb_name_norm "$_hn") \
+      || die "名字不合法：$_hn（只允许小写字母、数字、连字符，≤63 字符）"
+  fi
   # 这里曾经写的是「box 侧不做自愈，它就是被连的那一头」。那句话在两个层面都错：
   #   · 事实层：box 也能 `hb <别的机器> "…"`，它不是"被连的一端"；
   #   · 工程层：把一个跨平台工具塞进"我修你 / 你被我修"的模型后，
@@ -58,7 +85,11 @@ cmd_up() {
 
     say "③ 入网"
     local _ip; _ip=$(tailscale ip -4 2>/dev/null | tr -d '\r' | head -1)
-    if [ -n "$_ip" ]; then ok "已入网 $_ip"; else
+    if [ -n "$_ip" ]; then
+      ok "已入网 $_ip"
+      # Windows 用官方客户端，登录由它自己做；我们只负责改名（幂等）。
+      if [ -n "$HB_UP_HOSTNAME" ]; then ts_set_hostname "$HB_UP_HOSTNAME" || true; fi
+    else
       bad "未入网：这台机器没有登录，hb 不在 Windows 上代做登录"
       echo "    处置（管理员）：tailscale up     登录一次即可，之后凭本机状态保持"
       return 1
@@ -188,6 +219,8 @@ cmd_up() {
   if grep -q '^100\.' <<< "$st"; then
     ip=$(printf '%s' "$st" | grep '^100\.' | head -1 | awk '{print $1}')
     ok "本机 $ip"
+    # 已经入网：名字是唯一要补的动作。
+    if [ -n "$HB_UP_HOSTNAME" ]; then ts_set_hostname "$HB_UP_HOSTNAME" || true; fi
   else
     local ak
     if ensure_authkey --persist; then
@@ -202,7 +235,7 @@ cmd_up() {
     # non-default flags」，看起来像鉴权失败，实际是参数没写全（`--accept-dns=false`
     # 是本机历史遗留的 non-default 项）。--reset 会连 hostname 一起重置，别用。
     local uplog
-    uplog=$("${TS[@]}" up --authkey="$ak" --accept-routes --hostname="$(hostname)" \
+    uplog=$("${TS[@]}" up --authkey="$ak" --accept-routes --hostname="${HB_UP_HOSTNAME:-$(hostname)}" \
               --accept-dns=false 2>&1)
     st=$("${TS[@]}" status 2>&1)
     ip=$(printf '%s' "$st" | grep '^100\.' | head -1 | awk '{print $1}')

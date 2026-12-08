@@ -117,22 +117,68 @@ EOF
 # 这里解决的是另一半：老机器（比如 box）名单停在一把，新节点上来后
 # 它也该知道新节点。摘帽之前推一轮，省得新机器再去挨个找。
 #
-# 账号只能挨个试：它还没进 hosts，没有任何地方写着它用哪个账号。
-# 顺序按真实机器的常态排（Jetson 官方镜像是 ubuntu，hb 用 sudo 跑是 root）。
-_push_keys_to_new() {
-  local ip=$1 hn=$2 u
-  [ -n "$ip" ] || return 0
-  [ -s "$AUTHKEYS_FILE" ] || ensure_authorized >/dev/null 2>&1 || true
-  [ -s "$AUTHKEYS_FILE" ] || return 0
-  for u in root ubuntu nvidia jetson "$(id -un)"; do
-    if _push_pubkeys "$u@$ip" 20 6 >/dev/null 2>&1; then
-      ok "已把 $(grep -c '^ssh-\|^ecdsa-' "$AUTHKEYS_FILE" 2>/dev/null || echo "?") 把公钥推给 $u@$ip"
-      echo "    这台以后能直接 ssh 进去；其它机器要进来，跑一次 hb sync-keys 即可"
-      return 0
+# 2026-12-01 实测事故（win-desk-1，Windows）：这条路径把"推不进去"
+# 直接报成「它没开 sshd」，而事实相反 —— sshd 在跑、`ssh demo@ip hostname`
+# 是通的。两个错叠在一起：
+#   ① 账号是**猜**的（root/ubuntu/nvidia/jetson/本机账号），Windows 上
+#      这几个都不存在，真正的账号是那台机器的本地用户名；
+#   ② 推送动作要 `bash -ls`，而那台机器 PATH 上的 bash 是 WSL
+#      （实测 `/bin/bash: $'\r': command not found`），换对账号也推不动。
+# 于是判据改成"我能不能登进去"，不是"我能不能推公钥"：登得进去就算打通，
+# 账号从 hosts 表 / ssh config 里读，读不到才用常态候选，最后一个都进不去
+# 就如实说"账号对不上"，不许再往 sshd 上赖。
+
+# 这台机器上哪个账号能登进去？只输出一行，不改任何东西。
+# 探针命令必须是两种 shell 都认的：对端默认 shell 可能是 pwsh 7（Windows 安装脚本
+# 会把 sshd 的 DefaultShell 指到 pwsh），`true` 在 PowerShell 里不是命令，
+# 会让"能登"的机器被判成不能登 —— 又一个把判据写反的例子。
+_ssh_can_login() {
+  local dest=$1 tmo=${2:-8}
+  local -a SO=(); while IFS= read -r l; do SO+=("$l"); done < <(_ssh_opts "$tmo")
+  timeout "$tmo" ssh "${SO[@]}" "$dest" "echo hb-ok" 2>/dev/null | tr -d '\r' | grep -q 'hb-ok'
+}
+
+# 候选账号，按可信度排：新机器自己回报的账号 → hosts 表里显式记的 user= →
+# ssh config 的 User → 真实机器常态 → 本机账号。猜出来的排最后，因为它们最容易错。
+_remote_candidates() {
+  local ip=$1 name=$2 hint=${3:-} u
+  {
+    [ -n "$hint" ] && printf '%s\n' "$hint"
+    u=$(hosts_all 2>/dev/null | awk -v ip="$ip" '$2==ip{for(i=3;i<=NF;i++) if ($i ~ /^user=/) {sub(/^user=/,"",$i); print $i; exit}}')
+    [ -n "$u" ] && printf '%s\n' "$u"
+    if [ -n "$name" ]; then
+      u=$(_ssh_user_of "$name")
+      [ -n "$u" ] && printf '%s\n' "$u"
     fi
+    printf '%s\n' root ubuntu nvidia jetson "$(id -un)"
+  } | awk 'NF && !seen[$0]++'
+}
+_push_keys_to_new() {
+  local ip=$1 hn=$2 os=$3 hint=${4:-} u c
+  _REMOTE_USER=""
+  [ -n "$ip" ] || return 0
+  for u in $(_remote_candidates "$ip" "$hn" "$hint"); do
+    _ssh_can_login "$u@$ip" 8 || continue
+    _REMOTE_USER=$u
+    case "$os" in
+      windows|Windows)
+        # 安装脚本第 5 步已经把白名单公钥写进 administrators_authorized_keys
+        # 和 ~/.ssh/authorized_keys —— 这台本来就不需要"推"。而推送要用
+        # `bash -ls`，Windows 上的 bash 常常是 WSL（实测 `$'\r': command not found`）。
+        ok "已经能 ssh 进去：$u@$ip（公钥由安装脚本预埋，不走推送）"
+        return 0
+        ;;
+    esac
+    [ -s "$AUTHKEYS_FILE" ] || ensure_authorized >/dev/null 2>&1 || true
+    if [ -s "$AUTHKEYS_FILE" ] && _push_pubkeys "$u@$ip" 20 6 >/dev/null 2>&1; then
+      c=$(grep -c '^ssh-\|^ecdsa-' "$AUTHKEYS_FILE" 2>/dev/null || echo "?")
+      ok "已把 $c 把公钥推给 $u@$ip"
+      echo "    这台以后能直接 ssh 进去；其它机器要进来，跑一次 hb sync-keys 即可"
+    else
+      ok "已经能 ssh 进去：$u@$ip（名单没推全，它自己跑 hb sync-keys 会补）"
+    fi
+    return 0
   done
-  warn "公钥没推成（$hn 上 sshd 未开，或账号都不匹配）"
-  echo "    不影响它入网。它自己下次跑 hb up 会从在线节点取一遍（⑥½）。"
   return 1
 }
 

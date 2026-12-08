@@ -130,6 +130,115 @@ _body cmd_lend | grep -q '_dist_serve' && ok 'lend 调原语 _dist_serve' || bad
 _body cmd_enroll | grep -q '_dist_serve' && ok 'enroll --no-hub 才裸调原语' || bad 'enroll 缺 --no-hub 退路'
 grep -q '\-\-no-hub' hb && ok '有 --no-hub 开关' || bad '没有 --no-hub'
 
+section '给新机器起名（enroll --name / up --hostname，2026-12-01）'
+# 背景：以前 enroll 没法指定新机器叫什么。它按自己的 COMPUTERNAME 注册，
+# 重名时协调面再加 -1 —— 链接里印的名字、hb list 里的名字、文档里的名字
+# 三处对不上；改一次还得去控制台。名字必须在**分发端**就定下来。
+ENROLL_HELP=$(./hb enroll --help 2>&1)
+assert_contains 'enroll help 有 --name' "$ENROLL_HELP" '--name'
+UP_HELP=$(./hb up --help 2>&1); UP_RC=$?
+assert_rc 'hb up --help 返回 0' "$UP_RC" 0
+assert_contains 'up 支持 --hostname' "$UP_HELP" '--hostname'
+# 归一化：大写转小写；非法字符 / 首尾连字符 / 超长必须当场拒绝
+eval "$(sed -n '/^hb_name_norm()/,/^}/p' hb)"
+[ "$(hb_name_norm 'WIN-DESK-1')" = 'win-desk-1' ] && ok '大写归一成小写' || bad 'hb_name_norm 没转小写'
+hb_name_norm 'demo_desktop' >/dev/null && bad '放过了下划线' || ok '拒绝下划线'
+hb_name_norm '-demo'        >/dev/null && bad '放过了前导连字符' || ok '拒绝前导连字符'
+hb_name_norm 'demo-'        >/dev/null && bad '放过了尾部连字符' || ok '拒绝尾部连字符'
+hb_name_norm 'demo-桌面'    >/dev/null && bad '放过了非 ASCII' || ok '拒绝非 ASCII'
+LONGNAME=$(printf 'a%.0s' $(seq 1 64))
+hb_name_norm "$LONGNAME"   >/dev/null && bad '放过了 64 字符' || ok '拒绝超过 63 字符'
+# 非法名字必须在动手之前就死，不能先去连网
+./hb up --hostname 'bad_name' >/dev/null 2>&1; assert_rc 'up 拒绝非法名字' "$?" 1
+# 两条分发路径都要真的带上名字（Windows 靠环境变量，Linux 靠 up 参数）
+grep -q 'HB_HOSTNAME' assets/win-bootstrap/assets/setup.src.ps1 \
+  && ok 'Windows 模板读 $env:HB_HOSTNAME' || bad 'Windows 模板没读 HB_HOSTNAME'
+grep -qF "\$env:HB_HOSTNAME = '%s'" hb \
+  && ok 'serve 在 setup.ps1 前注入名字' || bad 'serve 没注入名字'
+# 行为：把 serve.py 抽出来真跑一遍，/w 和 /l 都必须带名字
+if command -v python3 >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+  T=$(mktemp -d); mkdir -p "$T/root"
+  # MSYS：bash 的 /tmp 和 Windows python 的 /tmp 是两个目录（见 60-dist.sh 的注释），
+  # 交给 python 的路径必须先转成 C:/… 驱动形式。
+  TP="$T"
+  if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] && command -v cygpath >/dev/null 2>&1; then
+    TP=$(cygpath -m "$T")
+  fi
+  python3 - hb "$TP/serve.py" <<'PY' >/dev/null 2>&1
+import re, sys
+s = open(sys.argv[1], encoding='utf-8').read()
+m = re.search(r"cat > \"\$tmpd/serve\.py\" <<'PY'\n(.*?)\nPY\n", s, re.S)
+open(sys.argv[2], 'w', encoding='utf-8').write(m.group(1))
+PY
+  if [ ! -s "$T/serve.py" ]; then
+    bad '抽不出 serve.py'
+  else
+    printf '%s' 'win-desk-1' > "$T/root/hostname"
+    printf 'Write-Host hi\n' > "$T/root/setup.ps1"
+    printf 'hb' > "$T/root/hb"; printf 'nonce' > "$T/root/id"
+    ROOTDIR="$TP/root"
+    PORT=18991; SRV=""
+    for _p in 18991 18992 18993; do
+      PORT=$_p
+      printf 'http://127.0.0.1:%s' "$PORT" > "$T/root/base_url"
+      python3 "$TP/serve.py" "$ROOTDIR" "$PORT" 127.0.0.1 >/dev/null 2>&1 &
+      SRV=$!
+      _ready=0
+      for _i in 1 2 3 4 5 6 7 8 9 10; do
+        [ "$(curl -sS --max-time 1 "http://127.0.0.1:$PORT/id" 2>/dev/null)" = 'nonce' ] && { _ready=1; break; }
+        sleep 0.3
+      done
+      [ "$_ready" = "1" ] && break
+      kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""
+    done
+    if [ -z "$SRV" ]; then
+      bad 'serve.py 没起来（跳过行为测试）'
+    else
+      W_BODY=$(curl -sS --max-time 3 "http://127.0.0.1:$PORT/w" 2>/dev/null)
+      assert_contains 'Windows 引导带上了节点名' "$W_BODY" "\$env:HB_HOSTNAME = 'win-desk-1'"
+      assert_contains 'Windows 引导带上了分发端地址' "$W_BODY" "\$env:HB_HUB_URL = 'http://127.0.0.1:$PORT'"
+      L_BODY=$(curl -sS --max-time 3 "http://127.0.0.1:$PORT/l" 2>/dev/null)
+      assert_contains 'Linux 引导带上了 --hostname' "$L_BODY" '--hostname=win-desk-1'
+      # 账号回报：Windows 的账号只有它自己知道，分发端必须能收下
+      assert_contains '回报接口收下账号' \
+        "$(curl -sS --max-time 3 "http://127.0.0.1:$PORT/u?n=demo" 2>/dev/null)" 'ok'
+      [ "$(cat "$T/root/account" 2>/dev/null)" = 'demo' ] \
+        && ok '账号已落盘给 _dist_serve 读' || bad '账号没落盘'
+      # 收敛边界：这文件会被当成 ssh 目标用户名，不能塞进任意字符
+      curl -sS -o /dev/null --max-time 3 "http://127.0.0.1:$PORT/u?n=bad%20name" 2>/dev/null
+      [ "$(cat "$T/root/account" 2>/dev/null)" = 'demo' ] \
+        && ok '非法账号被拒绝（没覆盖已记下的）' || bad '非法账号被写进去了'
+      kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null
+    fi
+    rm -rf "$T"
+  fi
+else
+  echo '  skip  无 python3 或 curl'
+fi
+
+# 2026-12-01 实测：新节点是 Windows（win-desk-1），sshd 在跑、`ssh demo@ip hostname`
+# 通的，但 enroll 报「sshd 未开」—— 它拿 root/ubuntu/nvidia/jetson/本机账号去猜，
+# 而真正的账号是那台的本地用户名；推送还要求 `bash -ls`，那台的 bash 是 WSL。
+# 判据必须改成"登不登得进去"，失败时先量 22 端口再说原因。
+section '判"通不通"要看登不登得进去，不是看推没推成（2026-12-01）'
+grep -q '^_ssh_can_login()' hb \
+  && ok '有"能不能登录"的探针' || bad '还是只看推公钥成功与否'
+CAND=$(sed -n '/^_remote_candidates()/,/^}/p' hb)
+[ -n "$CAND" ] && ok '账号候选有独立来源' || bad '账号还是硬编码猜'
+assert_contains '候选优先读 hosts 表的 user=' "$CAND" 'user='
+assert_contains '候选里有本机账号兜底' "$CAND" 'id -un'
+W_BRANCH=$(sed -n '/^_push_keys_to_new()/,/^}/p' hb)
+assert_contains 'Windows 只判能登录，不推密钥' "$W_BRANCH" '公钥由安装脚本预埋'
+printf '%s' "$W_BRANCH" | grep -q 'Add-WindowsCapability' \
+  && bad '还在教 Windows 去装 sshd（安装脚本本来就装）' \
+  || ok '不再让人装 sshd（脚本本来就装）'
+FAIL_PATH=$(sed -n '/_push_keys_to_new "\$ip"/,/reported="/p' hb)
+assert_contains '失败路径量了 22 端口' "$FAIL_PATH" 'port_open "$ip" 22'
+assert_contains '账号不对时说清了怎么修' "$FAIL_PATH" 'user=<名字>'
+# 节点在第 3 步入网、第 4~6 步才写公钥/放行 22 —— 检测那一刻必然还登不进去。
+# 没有重试就等于把"正在安装"报成"登不进去"，这正是那次误报的另一半。
+assert_contains '检测后给安装留了收尾时间（会重试）' "$FAIL_PATH" 't_end'
+
 section '分发期间不许摘帽（2026-11-23）'
 # 事故：_dist_serve 打印完安装命令后顺手调 cmd_sync_keys 同步名单，而它末尾那段
 # 「名单分完就摘帽」在分发中也触发了 —— funnel 关掉、hostname 还原，而它的输出

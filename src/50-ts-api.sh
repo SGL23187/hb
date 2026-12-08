@@ -506,7 +506,7 @@ for v in (d.get("Peer") or {}).values():
 }
 
 cmd_lend() {
-  local timeout=900 port=8890 do_off=0 script=""
+  local timeout=900 port=8890 do_off=0 script="" name=""
   local -a extras=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -514,15 +514,20 @@ cmd_lend() {
       --timeout)    timeout="$2"; shift 2 ;;
       --port)       port="$2"; shift 2 ;;
       --script)     script="$2"; shift 2 ;;
+      --name|--hostname)
+        [ $# -ge 2 ] || die "--name 后面要跟名字（例：hb enroll --name win-desk-1）"
+        name="$2"; shift 2 ;;
+      --name=*|--hostname=*) name="${1#*=}"; shift ;;
       --extra)      extras+=("$2"); shift 2 ;;
       -h|--help)
-        echo "用法: hb lend [--timeout 秒] [--port N] [--extra 文件]... [--script 文件]"
+        echo "用法: hb lend [--name 新机器名] [--timeout 秒] [--port N] [--extra 文件]... [--script 文件]"
         echo "      hb lend --off"
         echo
         echo "  能力层：把本机临时变成分发服务器（「戴帽子」）——hostname 改成 $_HUB_NAME，"
         echo "  短链固定成 https://$_HUB_NAME.<tailnet>.ts.net，到点或 Ctrl-C 自动摘帽、名字还原。"
         echo "  它只负责「变成服务器」，等谁上线是 hb enroll 的事：hb enroll 默认就调它。"
         echo
+        echo "  --name 名字    新机器入网后叫什么（透传给分发脚本，默认用它自己的主机名）"
         echo "  --timeout 秒   戴多久（默认 900 = 15 分钟）"
         echo "  --extra 文件   额外资产（透传给分发流程），大文件用它带上"
         echo "  --script 文件  指定分发的安装脚本（透传）"
@@ -640,6 +645,7 @@ except Exception: print("")' 2>/dev/null)
     for _x in "${extras[@]}"; do _e+=(--extra "$_x"); done
   fi
   [ -n "$script" ] && _e+=(--script "$script")
+  [ -n "$name" ] && _e+=(--name "$name")
   _dist_serve --timeout "$timeout" --port "$port" ${_e[@]+"${_e[@]}"}
 }
 

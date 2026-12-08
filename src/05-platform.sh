@@ -18,6 +18,22 @@ hb_hostname() {
   printf '%s' "${n%%.*}"
 }
 
+# 新机器在 tailnet 里的名字（hb enroll --name / hb up --hostname）。
+# 为什么要在分发端校验：tailscale 自己也会小写化、也会在重名时加 -1，
+# 但那些都发生在**新机器装完之后** —— 而这个名字在 enroll 那一刻就已经写进
+# 链接、发给对面了。等它报错，等于让人重跑一遍。
+# 规则取 tailscale 的 hostname：字母/数字/连字符，≤63 字符，首尾不能是连字符。
+# 返回 0 并把归一化后的名字打到 stdout；不合法返回 1。
+hb_name_norm() {
+  local n
+  n=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+  case "$n" in
+    ""|-*|*-|*[!a-z0-9-]*) return 1 ;;
+  esac
+  [ "${#n}" -le 63 ] || return 1
+  printf '%s' "$n"
+}
+
 # 禁止 MSYS 改写参数与输出中的路径。
 # hb 传的是"远程命令"和 URL，MSYS 的转换只会制造错误，没有任何一个调用点需要它。
 # 注意：这必须在 hb 一开始就执行，子进程（ssh/scp/tailscale）才能继承。

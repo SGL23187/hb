@@ -9,18 +9,22 @@
 # 一无所知 —— 第一次接手的人只能按字面挑「加设备」，拿到随本机名走的链接
 # （实测发出 desktop-box-4…，机器一改名就死）。方向反了，discoverability 就没救。
 _dist_serve() {
-  local port=8890 timeout=900 no_funnel=0 script=""
+  local port=8890 timeout=900 no_funnel=0 script="" name=""
   local -a extras=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --port)      port="$2"; shift 2 ;;
       --timeout)   timeout="$2"; shift 2 ;;
       --script)    script="$2"; shift 2 ;;
+      --name|--hostname)
+        [ $# -ge 2 ] || die "--name 后面要跟名字（例：hb enroll --name win-desk-1）"
+        name="$2"; shift 2 ;;
+      --name=*|--hostname=*) name="${1#*=}"; shift ;;
       --extra)     extras+=("$2"); shift 2 ;;
       --no-funnel) no_funnel=1; shift ;;
       -h|--help)
         echo "用法（内部原语，日常请用 hb enroll / hb lend）"
-        echo "      _dist_serve [--port N] [--timeout 秒] [--script 文件] [--extra 文件]... [--no-funnel]"
+        echo "      _dist_serve [--port N] [--timeout 秒] [--script 文件] [--name 名字] [--extra 文件]... [--no-funnel]"
         echo
         echo "  起一个白名单 HTTP 服务（只发安装脚本、hb 自己和 --extra 指定的文件），用"
         echo "  Tailscale Funnel 挂到公网，打印几条安装命令，然后轮询 netmap 等新设备上线。"
@@ -28,6 +32,7 @@ _dist_serve() {
         echo "  --port N        本地监听端口（默认 8890，Funnel 固定转发到 443）"
         echo "  --timeout 秒    最长等待（默认 900 = 15 分钟）"
         echo "  --script 文件   指定要分发的安装脚本（默认找 hb 旁边的 dist/setup.ps1）"
+        echo "  --name 名字     新机器入网后叫什么（默认沿用它的本机主机名）"
         echo "  --extra 文件    额外资产，可重复。挂在 /x/<文件名>，并在 /i 里自动指给安装脚本"
         echo "                  典型用途：把 37 MB 的 tailscale msi 带上，别让新机器去赌出网"
         echo "  --no-funnel     只起本地服务，不开公网（给 tailnet 内已有节点用）"
@@ -35,6 +40,15 @@ _dist_serve() {
       *) die "不认识的参数：$1（hb enroll --help）" ;;
     esac
   done
+
+  # 名字在分发端就定下来：写进安装脚本 = 新机器一入网就叫这个名。
+  # 以前没有这个入口，只能等它按自己的 COMPUTERNAME 注册完（重名还会变成 -1）
+  # 再去控制台改 —— 链接里印的节点名、hb list 里的名字、文档里写的名字
+  # 三处对不上。校验放在这里，是因为错误越早报越便宜。
+  if [ -n "$name" ]; then
+    name=$(hb_name_norm "$name") \
+      || die "名字不合法：$name（只允许小写字母、数字、连字符，≤63 字符）"
+  fi
 
   command -v python3 >/dev/null 2>&1 || die "需要 python3 起本地服务（本机没有）"
 
@@ -109,6 +123,15 @@ _dist_serve() {
   cp "$hb_src" "$tmpd/hb" 2>/dev/null || die "拷不出 hb 自身"
   chmod 644 "$tmpd/hb"
 
+  # 新机器的目标名字（enroll --name）。serve.py 会把它塞进两条安装路径：
+  #   · /l  → exec /tmp/hb up --hostname=<名字>
+  #   · Windows 的 setup.ps1 → 前缀一行 $env:HB_HOSTNAME = '<名字>'
+  # 没有这个文件时一切照旧（用新机器自己的主机名）。
+  if [ -n "$name" ]; then
+    printf '%s' "$name" > "$tmpd/hostname"
+    ok "新机器名字  $name（写进安装脚本，装完就叫这个）"
+  fi
+
   # 把本机公钥一起放进分发包。作用是给 /l 脚本"预埋"授权 ——
   # 新机器拿到脚本的那一刻就把这把钥写进它自己的 authorized_keys，
   # 不再依赖"它能不能顺利跑完 hb up"。用户的原话是"让 hb-hub 代劳复制一份过去"，
@@ -151,7 +174,7 @@ _dist_serve() {
   # ② 白名单服务。不用 `python3 -m http.server`：它会列目录、
   #    不声明 charset（PS 5.1 的 irm 会按 Latin-1 解码，中文注释立刻乱码）。
   cat > "$tmpd/serve.py" <<'PY'
-import http.server, os, re, sys
+import http.server, os, re, sys, urllib.parse
 
 root, port = sys.argv[1], int(sys.argv[2])
 
@@ -161,6 +184,41 @@ def blob(name):
         return open(p, "rb").read()
     except OSError:
         return None
+
+def target_name():
+    # 分发端用 --name 指定的节点名；没指定就是空串（新机器用自己的主机名）
+    try:
+        return open(os.path.join(root, "hostname")).read().strip()
+    except OSError:
+        return ""
+
+def base_url():
+    # 新机器访问本服务的地址（funnel 通了之后由 hb 写进来）。
+    try:
+        return open(os.path.join(root, "base_url")).read().strip()
+    except OSError:
+        return ""
+
+def ps_prefix():
+    # 先于脚本正文执行的两行：节点名 + 本服务的地址。
+    # 放在这里而不是改进 setup.ps1 本体：同一份 setup.ps1 要被多台机器复用，
+    # 每台机器的名字不同，只有分发端知道自己发的是哪一台。
+    # HB_HUB_URL 是给"回报账号"那一步用的（见 setup.ps1 第 5 步之后）：
+    # Windows 的账号是本地用户名，分发端猜不出来，只能让它自己说。
+    out = ""
+    n = target_name()
+    if n:
+        out += "$env:HB_HOSTNAME = '%s'\n" % n
+    b = base_url()
+    if b:
+        out += "$env:HB_HUB_URL = '%s'\n" % b
+    return out.encode()
+
+def setup_blob():
+    data = blob("setup.ps1")
+    if data is None:
+        return None
+    return ps_prefix() + data
 
 class H(http.server.BaseHTTPRequestHandler):
     server_version = "hb-enroll/1.0"
@@ -240,9 +298,13 @@ class H(http.server.BaseHTTPRequestHandler):
             if not os.path.isfile(p):
                 p = None
         if p:
+            length = os.path.getsize(p)
+            # /w 发出去的是 setup.ps1 前面多一行（--name 时），HEAD 的长度跟着算准
+            if os.path.basename(p) == "setup.ps1":
+                length += len(ps_prefix())
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(os.path.getsize(p)))
+            self.send_header("Content-Length", str(length))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             return
@@ -255,7 +317,7 @@ class H(http.server.BaseHTTPRequestHandler):
         name = self.path.lstrip("/").split("?")[0]
         # 短别名是为了让人手打：/w Windows、/l Linux，各一个字母
         if name in ("", "a", "w", "win", "setup.ps1"):
-            data = blob("setup.ps1")
+            data = setup_blob()
             if data is None:
                 self.send_error(404, "no setup.ps1 staged")
                 return
@@ -274,6 +336,24 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.send_error(404, "no id")
                 return
             return self._send(data, "text/plain; charset=utf-8")
+        if name in ("u", "account"):
+            # 新机器跑 setup.ps1 时回传自己的登录账号（?n=demo）。
+            # 为什么要让**它**说：Windows 的账号是本地用户名，分发端没有任何
+            # 办法猜；猜错的表现是 "Permission denied"，看着像密钥没授权，
+            # 实际只是账号不对（2026-12-01 实测，白绕一圈）。
+            # 只收一个短 token，落成 root/account 给 _dist_serve 读。
+            q = urllib.parse.urlparse(self.path).query
+            user = (urllib.parse.parse_qs(q).get("n") or [""])[0].strip()
+            if not re.match(r"^[A-Za-z0-9._-]{1,64}$", user):
+                self.send_error(400, "bad account name")
+                return
+            try:
+                with open(os.path.join(root, "account"), "w", encoding="utf-8") as f:
+                    f.write(user)
+            except OSError:
+                self.send_error(500, "cannot record account")
+                return
+            return self._send(b"ok", "text/plain; charset=utf-8")
         if name.startswith("x/"):
             # --extra 的资产。只认 pkg/ 下的**文件名**：basename 兜住路径穿越，
             # 白名单是"启动时拷进 pkg/ 的那些"，不是"磁盘上任意文件"。
@@ -325,6 +405,9 @@ class H(http.server.BaseHTTPRequestHandler):
                 lines.append("# 大文件走本机，新机器不需要对外下载")
             else:
                 lines.append("# 大文件走公网（新机器自己的带宽）；本机只发 17 KB 的脚本")
+            _tn = target_name()
+            if _tn:
+                lines.append("Write-Host \"  节点名: %s（分发端指定）\" -ForegroundColor DarkGray" % _tn)
             if msi:
                 lines.append("$env:TS_MSI_URL = '%s'" % msi)
                 lines.append("Write-Host \"  tailscale 包: $env:TS_MSI_URL\" -ForegroundColor DarkGray")
@@ -383,6 +466,11 @@ class H(http.server.BaseHTTPRequestHandler):
                     + '  echo "  已埋入公钥：网内其他节点可直接 ssh 进这台"\n'
                     + 'fi\n'
                 )
+            # 节点名由分发端带过去：--name 时 up 直接以这个名字入网，
+            # 省掉"装完发现叫 DESKTOP-XXXX，再去控制台改名"这一圈。
+            _tn = target_name()
+            _tn_echo = 'echo "  节点名 %s（分发端指定）"\n' % _tn if _tn else ""
+            _up = "exec /tmp/hb up --hostname=%s\n" % _tn if _tn else "exec /tmp/hb up\n"
             body = (
                 "#!/bin/sh\n"
                 "# 新设备入网 —— Ubuntu / Debian / Jetson\n"
@@ -408,9 +496,10 @@ class H(http.server.BaseHTTPRequestHandler):
                 'BASE="%s"\n' % base
                 + pk_block
                 + 'echo "  系统 $(uname -sr)   架构 $(uname -m)"\n'
-                'curl -fsSL "$BASE/hb" -o /tmp/hb\n'
+                + _tn_echo
+                + 'curl -fsSL "$BASE/hb" -o /tmp/hb\n'
                 "chmod +x /tmp/hb\n"
-                "exec /tmp/hb up\n"
+                + _up
             ).encode()
             return self._send(body, "text/plain; charset=utf-8")
         self.send_error(404, "not in whitelist")
@@ -652,6 +741,9 @@ for v in (d.get("Peer") or {}).values():
   # ④ 三种形态的安装命令
   echo
   say "发这几条给新机器"
+  if [ -n "$name" ]; then
+    printf '  节点名  %s（已写进两条安装命令，装完就叫这个，不用再改名）\n\n' "$name"
+  fi
   if [ -s "$tmpd/setup.ps1" ]; then
     local _msi=""
     [ -d "$tmpd/pkg" ] && _msi=$(ls "$tmpd/pkg" 2>/dev/null | grep -i '\.msi$' | head -1)
@@ -747,20 +839,75 @@ for k, v in (d.get("Peer") or {}).items():
         printf '.'; sleep 4; continue
       fi
       ok "新设备上线  $hn  $ip  $os  用时 ${el}s"
+      if [ -n "$name" ] && [ "$hn" != "$name" ]; then
+        warn "它入网后叫 $hn，不是 $name —— 多半是重名（协调面加了后缀），或它跑的是旧版脚本"
+        echo "    在它上面改名：tailscale set --hostname=$name"
+        echo "    重名的话先去控制台删掉旧的同名节点：https://login.tailscale.com/admin/machines"
+      fi
       [ "$on" = "True" ] || warn "它已入网但当前显示离线 —— 可能刚断，或 netmap 还没刷新"
 
       # 摘帽之前把名单交出去 —— 摘了之后再推，就等于让新机器自己去猜谁在线。
-      if _push_keys_to_new "$ip" "$hn"; then
+      # acct：新机器跑 setup.ps1 时用 /u 回报的登录账号。Windows 上这个必须由它
+      # 自己说 —— 分发端猜不到，而猜错报的是 "Permission denied"，像密钥没授权。
+      #
+      # 为什么要重试：节点在脚本第 3 步（入网）就出现在 netmap 里，而"能 ssh 进来"
+      # 要等第 4~6 步（起 sshd、写公钥、放行 22）走完。检测发生在第 3 步那一刻，
+      # 一测就下结论必然测出"登不进去"—— 恰好是 2026-12-01 那次误报的另一半。
+      # 所以给安装留一段收尾时间，边等边试；账号一回报就立刻用上。
+      local acct="" okr=0 t_end
+      t_end=$(( $(date +%s) + 120 ))
+      echo "    它刚入网，安装还在收尾（写公钥 / 放行 22），先等它几步"
+      printf '    '
+      while :; do
+        [ -s "$tmpd/account" ] && acct=$(tr -d '\r\n' < "$tmpd/account")
+        if _push_keys_to_new "$ip" "$hn" "$os" "$acct"; then okr=1; break; fi
+        [ "$(date +%s)" -ge "$t_end" ] && break
+        printf '.'; sleep 5
+      done
+      if [ "$okr" = 1 ]; then
         echo
         echo "  下一步："
         echo "    hb $hn \"hostname\"            # 直接调它"
-        echo "    hb hosts add $hn $ip         # 起个别名，以后不用记 IP"
+        if [ -n "$_REMOTE_USER" ] && [ "$_REMOTE_USER" != "$(id -un)" ]; then
+          echo "    hb hosts add $hn $ip user=$_REMOTE_USER   # 它的账号不是本机这个"
+        else
+          echo "    hb hosts add $hn $ip         # 起个别名，以后不用记 IP"
+        fi
         return 0
       fi
 
-      # 推不进去 = 它还没被授权（跑的多半是旧版 hb）。这时候**不能摘帽子**：
-      # 帽子是它唯一还能拿到授权脚本的地方，一摘就断在"入网了但进不去"。
-      # 所以记住它，继续等剩余时间，并把该跑的那条命令给出来。
+      # 到这儿 = 所有候选账号都登不进去。原因有两种，必须先量再说话
+      # （2026-12-01 踩过：Windows 节点 sshd 明明在跑，却报成「sshd 未开」，
+      #  人照着去装 sshd —— 判据指错了方向，比不报还贵）：
+      #   · 22 在听 → 是账号不对（Windows 的账号是它的本地用户名，不是 root/ubuntu）
+      #   · 22 不通 → sshd 真没在跑，或防火墙没放行
+      local p22=closed
+      port_open "$ip" 22 3 && p22=open
+      echo
+      if [ "$p22" = open ]; then
+        warn "它入网了，22 端口也在听，但我试过的账号都登不进去"
+        echo "    试过：$(_remote_candidates "$ip" "$hn" "$acct" | tr '\n' ' ')"
+        if [ "$os" = "windows" ]; then
+          echo "    Windows 上的账号是它的本地用户名（在那台机器上跑 whoami），不是 root/ubuntu"
+        else
+          echo "    它的账号不是上面这几个 —— 在那台机器上看 whoami，再写进别名"
+        fi
+        echo "    拿到后：hb hosts add $hn $ip user=<名字>，再 hb $hn \"hostname\" 验证"
+      else
+        warn "它入网了，但 22 端口不通 —— sshd 没在跑，或防火墙没放行"
+        echo "    Windows：Get-Service sshd; Start-Service sshd"
+        echo "    Linux：systemctl status ssh"
+        echo "    这两条在不在这台机器上都只影响远程执行，不影响它在 tailnet 里。"
+      fi
+
+      # Windows 到此为止：公钥是它自己安装时就写好的（administrators_authorized_keys），
+      # `/l` 对它也没有意义。继续戴帽等下去只会白等 —— 缺的是账号名字，不是脚本。
+      if [ "$os" = "windows" ]; then
+        echo
+        echo "    它已经在 tailnet 里了（hb list 看得到），这边直接摘帽。"
+        return 0
+      fi
+
       reported="$reported $ip "
       echo
       echo "  它在网内了，但 ssh 进不去 —— 说明它本地还没有这把公钥。"
@@ -799,9 +946,13 @@ cmd_enroll() {
     case "$1" in
       --no-hub)    no_hub=1; shift ;;
       --no-funnel) no_hub=1; pass+=(--no-funnel); shift ;;
+      --name|--hostname)
+        [ $# -ge 2 ] || die "--name 后面要跟名字（例：hb enroll --name win-desk-1）"
+        pass+=(--name "$2"); shift 2 ;;
+      --name=*|--hostname=*) pass+=(--name "${1#*=}"); shift ;;
       --port|--timeout|--script|--extra) pass+=("$1" "$2"); shift 2 ;;
       -h|--help)
-        echo "用法: hb enroll [--timeout 秒] [--port N] [--extra 文件]... [--no-hub]"
+        echo "用法: hb enroll [--name 名字] [--timeout 秒] [--port N] [--extra 文件]... [--no-hub]"
         echo "      hb enroll --no-hub --no-funnel      # 只给 tailnet 内已有节点用"
         echo
         echo "  加设备：起白名单服务 + 挂公网 + 打印安装命令 + 等它上线。"
@@ -810,6 +961,8 @@ cmd_enroll() {
         echo "  https://$_HUB_NAME.<tailnet>.ts.net —— 发一次，以后换机器也不变。"
         echo "  帽子被占（别人正戴着、或一台离线机器占着名字）时会明确报出来，不会静默降级。"
         echo
+        echo "  --name 名字     新机器在 tailnet 里叫什么（如 win-desk-1）。写进安装"
+        echo "                  命令，它一入网就叫这个；不给就沿用新机器自己的主机名。"
         echo "  --timeout 秒    等多久（默认 900 = 15 分钟）"
         echo "  --port N        本地监听端口（默认 8890）"
         echo "  --extra 文件    额外资产，可重复（典型：tailscale 的 msi，别让新机赌出网）"

@@ -93,7 +93,7 @@ HB_CMDS=(
   "hosts|cmd_hosts|别名一览 / add / rm（第一个是默认机器）"
   "put|cmd_put|传文件：hb put <机器> <本地> <远端>"
   "get|cmd_get|取文件：hb get <机器> <远端> <本地>"
-  "enroll|cmd_enroll|加设备：默认经 hb lend 戴帽子（短链固定），--no-hub 不戴"
+  "enroll|cmd_enroll|加设备：默认经 hb lend 戴帽子（短链固定），--name 给新机器起名"
   "lend|cmd_lend|能力层：把自己临时变成分发服务器（hb enroll 默认调它）"
   "sync-keys|cmd_sync_keys|向在线节点同步公钥名单"
   "version|cmd_version|我是哪一份：路径 + 指纹（PATH 有同名 hb 时用它自证）"

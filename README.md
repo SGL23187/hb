@@ -76,7 +76,8 @@ hb list                              # 网内每台 + 本机状态一屏看完
 加一台新设备（对方跑一条命令即可）：
 
 ```bash
-hb enroll            # 打一个公网可访问的分发点，打印安装命令
+hb enroll                          # 打一个公网可访问的分发点，打印安装命令
+hb enroll --name win-desk-1     # 同上，并让新机器入网后就叫这个名字
 # 新机器上：curl -fsSL https://hb-hub.<tailnet>.ts.net/l | sudo bash
 ```
 
@@ -90,7 +91,7 @@ hb enroll            # 打一个公网可访问的分发点，打印安装命令
 | `hb <机器> <命令...>` | 远程执行 |
 | `hb put` / `hb get` | 传文件 / 取文件 |
 | `hb hosts [add\|rm]` | 别名（第一个是默认机器） |
-| `hb enroll` | 加设备：默认经 `hb lend` 戴帽子，短链固定 |
+| `hb enroll` | 加设备：默认经 `hb lend` 戴帽子，短链固定；`--name 名字` 给新机器起名 |
 | `hb lend [--off]` | 能力层：把自己临时变成分发服务器 |
 | `hb sync-keys` | 向在线节点同步公钥名单 |
 | `hb route ls\|approve` | 子网路由（需要 API token） |
@@ -106,8 +107,22 @@ hb enroll            # 打一个公网可访问的分发点，打印安装命令
 **② 别名不是 ssh config。**
 `hb hosts` 维护的是一张「名字 → 地址 + 账号」的表，与 `~/.ssh/config` 分开。解析顺序是**别名 → ssh config → 节点名 → IP**，所以别名可以覆盖一个同名的、指向别处的 ssh Host（这在有 WSL 或历史配置的机器上很常见）。
 
-**③ 加设备 = 戴帽子 + 分发。**
+**③ 加设备 = 戴帽子 + 分发 + 定名字。**
 `hb enroll` 默认调 `hb lend`：本机临时改名 `hb-hub`，短链固定为 `https://hb-hub.<tailnet>.ts.net`，发一次以后一直有效；退出时自动摘帽、名字还原。不想改名就 `--no-hub`（短链随本机名走，机器一改名就失效）。
+
+`--name` 决定**新机器**入网后叫什么。这个决定必须发生在分发端：名字会被写进
+Windows 引导脚本（`$env:HB_HOSTNAME`）和 Linux 引导脚本（`hb up --hostname=...`），
+新机器装上就是这个名字。不给就沿用新机器自己的主机名 —— 重名时协调面会加 `-1`，
+那时链接、`hb list`、文档三处名字就对不上了。等上线后 enroll 会核对 netmap 里的
+`HostName`，对不上会直接指出来。
+
+新节点如果是 Windows，公钥是**它自己安装时就写好的**（`setup.ps1` 第 5 步写进
+`administrators_authorized_keys` 和 `~/.ssh/authorized_keys`），不从分发端推 ——
+Windows 上的 `bash` 常常是 WSL，推送那条路走不通。所以判据是"登不登得进去"
+而不是"推没推成"：装脚本跑完会把自己的登录账号回报给分发端（`/u?n=<账号>`），
+enroll 拿这个账号直接试登录，通了就算打通，并提示 `hb hosts add <名字> <IP> user=<账号>`
+把账号记下来（Windows 的账号是本地用户名，不是 `root`/`ubuntu`）。回报失败或登不进去时，
+它会先量 22 端口，分清"sshd 没在跑"和"账号对不上"，不会再把两者混成一句。
 
 ## 身份与凭据
 
@@ -163,6 +178,10 @@ assets/win-bootstrap/       ← 它的源码与构建脚本（setup.src.ps1、sc
 `dist/setup.ps1` 是**压缩+base64 的单文件**，内嵌的 authkey 用 AES-256-CBC 加密，
 口令经 `PBKDF2-SHA1` 派生（参数在 `assets/win-bootstrap/credentials.json`，**不进仓库**）。
 换 key 时改 `credentials.json` 里的 `authkey` 再重新构建，不要手改密文。
+
+名字不走重新构建：`hb enroll --name` 把名字交给服务端，`serve.py` 在 `setup.ps1`
+正文前加一行 `$env:HB_HOSTNAME = '<名字>'`，模板的配置区优先读它。
+同一份 `setup.ps1` 因此可以服务任意多台新机器，名字各不相同。
 
 入网命令必须带 `--reset` 和 `--advertise-routes`：
 少了 `--reset`，机器上残留的偏好会让 tailscale 报

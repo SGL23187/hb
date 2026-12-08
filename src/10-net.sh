@@ -34,6 +34,45 @@ ts_coord_ok() {
   return 0
 }
 
+# 给新机器起名：改名 + 用协调面的结果校验。
+# 为什么不在"已经登录"时也走 tailscale up：up 会要求把当前所有 non-default
+# flag 再写一遍（少一个就拒绝），而我们只想动名字。set 更窄。
+# 校验落在 status 的 Self.HostName 上：重名时协调面会自己加 -1，
+# prefs 里看着还是我们要的名字，只有 status 说真话。
+ts_set_hostname() {
+  local name=$1 got i
+  [ -n "$name" ] || return 0
+  if ! "${TS[@]}" set --hostname="$name" >/dev/null 2>&1; then
+    warn "改名失败：tailscale set --hostname=$name"
+    echo "    手工执行一次看原话，再决定：tailscale set --hostname=$name"
+    return 1
+  fi
+  # 复核依赖 python3 解 status --json；没有就别空等 10 秒，说清楚"改了但没复核"。
+  if ! command -v python3 >/dev/null 2>&1; then
+    ok "名字已设为 $name（没有 python3，未向协调面复核）"
+    return 0
+  fi
+  for i in 1 2 3 4 5; do
+    got=$("${TS[@]}" status --json 2>/dev/null | tr -d '\r' \
+      | python3 -c 'import sys,json
+try: print((json.load(sys.stdin).get("Self") or {}).get("HostName") or "")
+except Exception: print("")' 2>/dev/null)
+    if [ "$got" = "$name" ]; then
+      ok "名字 $name"
+      return 0
+    fi
+    sleep 2
+  done
+  if [ -n "$got" ] && [ "$got" != "$name" ]; then
+    warn "协调面给的名字是 $got，不是 $name —— 多半是重名（同 tailnet 里已有这台机器）"
+    echo "    改名：https://login.tailscale.com/admin/machines 删掉旧的同名/离线节点"
+  else
+    warn "名字已提交，但 status 里还没生效（协调面有延迟）"
+    echo "    过一会儿确认：hb list；一直不生效就 tailscale status --json 看 Self.HostName"
+  fi
+  return 0
+}
+
 # ── 二进制：四级降级 ───────────────────────────────────────────────
 is_windows() {
   case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; esac
@@ -134,7 +173,7 @@ UNIT
     # 显式写全所有非默认 flag：tailscaled 一旦存过 non-default 设置，
     # 少写一个就直接拒绝，报错是「requires mentioning all non-default flags」，
     # 看起来像鉴权失败，其实是参数没写全（与用户态那条同一个坑）。
-    _uplog=$("${TS[@]}" up --authkey="$_ak" --hostname="$(hostname)" \
+    _uplog=$("${TS[@]}" up --authkey="$_ak" --hostname="${HB_UP_HOSTNAME:-$(hostname)}" \
                --accept-routes --accept-dns=false 2>&1)
     if [ -n "$(tailscale_ip_of)" ]; then
       ok "系统服务已登录 $(tailscale_ip_of)（tun 模式，双向可达）"
