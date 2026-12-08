@@ -38,7 +38,10 @@ if [ -f "$OUT" ] && ! cmp -s "$TMP" "$OUT"; then
       echo "    把逻辑搬进 src/ 再重跑，否则下次 build 还会覆盖。备份：$BAK"
     fi
   fi
-  ls -1t hb.bak-* 2>/dev/null | tail -n +6 | xargs -r rm -f
+  # 用 while 读行，不用 xargs：Git Bash 的 xargs 会撞上
+  # "assertion bc_ctl.arg_max >= LINE_MAX failed" 直接 Abort，
+  # 而它在 set -e 下会把整个 build 拖死（2026-12-08 实测）。
+  ls -1t hb.bak-* 2>/dev/null | tail -n +6 | while IFS= read -r old; do rm -f "$old"; done
 fi
 
 chmod +x "$TMP"
